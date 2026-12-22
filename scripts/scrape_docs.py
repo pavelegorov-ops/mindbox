@@ -157,6 +157,17 @@ def extract_state(html_text: str) -> dict:
     return json.loads(m.group(1))
 
 
+def extract_ssr_body(html_text: str) -> str:
+    from bs4 import BeautifulSoup
+
+    body = BeautifulSoup(html_text, "html.parser").find("div", class_="dc-doc-page__body")
+    if body is None:
+        raise ValueError("article body (dc-doc-page__body) not found")
+    for anchor in body.select("a.yfm-anchor"):  # heading permalink, duplicates the title
+        anchor.decompose()
+    return body.decode_contents()
+
+
 def rewrite_internal_links(html_text: str) -> str:
     """Rewrite `/docs/<slug>` and `<slug>.html` hrefs to `<slug>.md` for local navigation."""
 
@@ -304,7 +315,12 @@ async def fetch_page(client: httpx.AsyncClient, ref: PageRef) -> FetchedPage:
     state = extract_state(text)
     data = state.get("data", {})
     raw_body = data.get("html", "") or ""
-    body_html = redact_secrets(htmlmod.unescape(raw_body))
+    if raw_body:
+        body_html = redact_secrets(htmlmod.unescape(raw_body))
+    else:
+        # Since ~Dec 2026 the site no longer puts the article into the state
+        # JSON; it is server-rendered into the page body instead.
+        body_html = redact_secrets(extract_ssr_body(text))
     title = data.get("title") or ref.toc_title
     headings = data.get("headings") or []
     vcs_path = (data.get("meta") or {}).get("vcsPath")
